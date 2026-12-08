@@ -7,6 +7,7 @@
 #  Uso:  sudo bash install.sh                 (instalar / actualizar)
 #        sudo bash install.sh --uninstall
 #        sudo bash install.sh --force-model   (otra placa: bajo tu riesgo)
+#        sudo bash install.sh --keep-nvidia-powerd  (conservar el Dynamic Boost de NVIDIA)
 # ============================================================================
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -18,10 +19,13 @@ BOARD_EXPECTED="XENIA 15G"
 
 ACTION=install
 FORCE_MODEL=0
+KEEP_POWERD=0
+POWERD_MARK=/var/lib/xenia/.nvidia-powerd-masked
 for a in "$@"; do
   case "$a" in
     --uninstall)   ACTION=uninstall ;;
     --force-model) FORCE_MODEL=1 ;;
+    --keep-nvidia-powerd) KEEP_POWERD=1 ;;
     *) echo "Opcion desconocida: $a"; exit 1 ;;
   esac
 done
@@ -48,6 +52,11 @@ if [[ "$ACTION" == "uninstall" ]]; then
   remove_legacy
   rm -f "$SYSD"/xenia-controld.service "$BIN"/xenia-controld "$BIN"/xenia-control \
         "$APPS"/xenia-control.desktop "$ICON" /etc/modules-load.d/xenia-control.conf
+  if [[ -e $POWERD_MARK ]]; then
+    systemctl unmask nvidia-powerd.service >/dev/null 2>&1 || true
+    rm -f "$POWERD_MARK"
+    echo "nvidia-powerd restaurado (desenmascarado)."
+  fi
   systemctl daemon-reload
   echo "Hecho. Ventiladores devueltos al BIOS al detener el servicio."
   echo "(Se conservan /etc/xenia-control.conf, /var/lib/xenia y el grupo 'xenia'.)"
@@ -115,6 +124,21 @@ if [[ ! -e /etc/xenia-control.conf ]]; then
   else
     install -m 644 "$DIR/xenia-control.conf" /etc/xenia-control.conf
   fi
+fi
+
+echo "== Dynamic Boost de NVIDIA (nvidia-powerd) =="
+# Medido en este equipo: da a la GPU solo ~3-8 W extra y baja el CPU a su reloj base
+# (scaling_max_freq) en cuanto la GPU trabaja, sin devolverlo nunca.
+mkdir -p /var/lib/xenia
+if [[ $KEEP_POWERD -eq 1 ]]; then
+  if [[ -e $POWERD_MARK ]]; then systemctl unmask nvidia-powerd.service >/dev/null 2>&1 || true; rm -f "$POWERD_MARK"; fi
+  echo "   se conserva (--keep-nvidia-powerd)"
+elif systemctl list-unit-files nvidia-powerd.service >/dev/null 2>&1 && \
+     [[ "$(systemctl is-enabled nvidia-powerd.service 2>/dev/null)" != "masked" ]]; then
+  systemctl mask --now nvidia-powerd.service >/dev/null 2>&1 && touch "$POWERD_MARK"
+  echo "   enmascarado (lo arrancaba una regla de udev; se revierte con --keep-nvidia-powerd o --uninstall)"
+else
+  echo "   ya enmascarado o no instalado"
 fi
 
 echo "== 6/7  Servicio systemd (con restricciones) =="
@@ -187,6 +211,7 @@ journalctl -u xenia-controld -b --no-pager -n 6 -o cat 2>/dev/null | sed 's/^/  
 echo
 echo "  GUI: 'XENIA Control' en el menu, o:  xenia-control"
 echo "  CLI: xenia-controld status"
+echo "  nvidia-powerd: $(systemctl is-enabled nvidia-powerd 2>/dev/null || echo no-instalado) | limite CPU P-max: $(( $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq)/1000 )) MHz"
 if [[ $NEW_MEMBER -eq 1 ]]; then
   echo
   echo "  IMPORTANTE: cierra sesion y vuelve a entrar para que la GUI pueda"

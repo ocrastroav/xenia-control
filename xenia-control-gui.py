@@ -14,8 +14,8 @@ ICON = "/usr/share/icons/hicolor/scalable/apps/xenia-control.svg"
 
 PROFILES = [
     ("auto",          "Auto (según energía)"),
-    ("performance",   "Rendimiento  (GPU 105W)"),
-    ("entertainment", "Entretenimiento  (GPU 70W)"),
+    ("performance",   "Rendimiento  (máxima potencia)"),
+    ("entertainment", "Entretenimiento  (equilibrado)"),
     ("saving",        "Ahorro"),
     ("quiet",         "Silencioso"),
 ]

@@ -252,6 +252,31 @@ static int cpu_max_mhz(void) {
     char b[32];
     return read_text(CPU_DIR "/cpu0/cpufreq/scaling_max_freq", b, sizeof b) ? -1 : atoi(b) / 1000;
 }
+// Nucleos con scaling_max_freq por debajo de cpuinfo_max_freq. Otro programa (p.ej.
+// nvidia-powerd) puede bajar el limite y no devolverlo. Guarda el menor limite en *min_mhz.
+static int cpu_capped_cores(int *min_mhz) {
+    int capped = 0;
+    *min_mhz = 0;
+    DIR *d = opendir(CPU_DIR);
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, "cpu", 3) || !isdigit((unsigned char)e->d_name[3])) continue;
+        char p[320], b[32];
+        snprintf(p, sizeof p, CPU_DIR "/%s/cpufreq/scaling_max_freq", e->d_name);
+        if (read_text(p, b, sizeof b)) continue;
+        long cur = atol(b);
+        snprintf(p, sizeof p, CPU_DIR "/%s/cpufreq/cpuinfo_max_freq", e->d_name);
+        if (read_text(p, b, sizeof b)) continue;
+        if (cur > 0 && cur < atol(b)) {
+            capped++;
+            if (!*min_mhz || cur / 1000 < *min_mhz) *min_mhz = (int)(cur / 1000);
+        }
+    }
+    closedir(d);
+    return capped;
+}
+
 // Turbo segun perfil y scaling_max_freq = cpuinfo_max_freq en cada nucleo.
 static void cpu_apply(const profile_t *p) {
     write_text(NO_TURBO, p->no_turbo ? "1" : "0");
@@ -466,7 +491,8 @@ static int run_daemon(void) {
             int nt = no_turbo_read();
             int fw_drift = prof_ok && actual_prof >= 0 && actual_prof != want->id;
             int turbo_drift = nt >= 0 && nt != want->no_turbo;
-            if (fw_drift || turbo_drift) {
+            int min_mhz, capped = cpu_capped_cores(&min_mhz);
+            if (fw_drift || turbo_drift || capped) {
                 const profile_t *was = profile_by_id(actual_prof);
                 if (fw_drift)
                     logmsg("el perfil de firmware cambio a %s (se esperaba %s): lo reaplico",
@@ -474,6 +500,9 @@ static int run_daemon(void) {
                 if (turbo_drift)
                     logmsg("el turbo cambio a %s (se esperaba %s): lo reaplico",
                            nt ? "off" : "on", want->no_turbo ? "off" : "on");
+                if (capped)
+                    logmsg("otro programa limito %d nucleos a %d MHz: devuelvo el maximo",
+                           capped, min_mhz);
                 if (prof_ok) profile_firmware_set(want);
                 cpu_apply(want);
                 if (prof_ok) actual_prof = profile_read();

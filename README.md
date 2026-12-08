@@ -3,7 +3,7 @@
 Control completo de **XENIA 15G** (barebone Tongfang/Clevo, i7-14700HX + RTX 4060) en Ubuntu:
 
 - 🌀 **Ventiladores** con curva silenciosa en reposo (25%), automático del BIOS o manual.
-- 🎮 **GPU** desbloqueada a **105W** (perfil "performance" del firmware).
+- 🎮 **Perfil de firmware** "performance": límites de potencia altos para CPU (PL1/PL2 135/162 W) y GPU.
 - ⚡ **CPU** con Turbo + frecuencia máxima (y PL1/PL2 altos del perfil firmware).
 - 🔌 Cambio **automático según corriente/batería** (performance enchufado, ahorro en batería).
 - 🖥️ Una sola **GUI** con pestañas (Ventiladores + Rendimiento) que muestra el estado real.
@@ -27,7 +27,7 @@ Instala dependencias (`build-essential`, `dkms`, headers del kernel, `acpi-call-
 y la GUI, y arranca todo. Actualiza en sitio desde versiones anteriores.
 
 Requisitos: Ubuntu, Secure Boot **desactivado** (para que cargue `acpi_call` sin firmar),
-estar en **corriente** para ver los 105W (en batería el firmware limita la GPU a 35W).
+estar en **corriente** para el máximo rendimiento (en batería el firmware limita la GPU a 35 W).
 
 ## Uso
 
@@ -84,7 +84,14 @@ sudo bash install.sh --uninstall
   solo 2 ventiladores reportan rpm (`0xD0`–`0xD3` del EC), el central no tiene tacómetro.
 - Curva automática: 25% hasta 60 °C, luego 40/55/65/78/90/100% con histéresis.
   En reposo a 25%: ~2200 rpm y CPU ~53 °C.
-- `nvidia-smi -pl` está bloqueado en laptops con driver ≥550; el perfil de firmware es la vía.
+- **GPU, medido:** el driver permite hasta 105 W en perfil performance, pero sin Dynamic Boost el límite
+  real es **70 W**. Con `nvidia-powerd` (Dynamic Boost) subió a 80 W y la GPU consumió como máximo ~79 W.
+- **`nvidia-powerd` se enmascara por defecto:** al detectar carga de GPU baja el CPU a su reloj base
+  (`scaling_max_freq` 2100/1500 MHz) y no lo devuelve. Medido con CPU+GPU a la vez: con él, CPU a
+  38 W / 1.8 GHz y GPU ~74 W; sin él, CPU a 107 W / 3.3 GHz y GPU ~67 W. Para conservarlo:
+  `sudo bash install.sh --keep-nvidia-powerd`. El daemon igual devuelve el límite del CPU al máximo
+  si cualquier programa lo baja (revisión cada 30 s).
+- `nvidia-smi -pl` está bloqueado en laptops con driver ≥550.
 - Tras actualizar el kernel no hace falta nada: `acpi-call-dkms` se reconstruye solo.
 
 Basado en el trabajo de: clevo-indicator (SkyLandTW), tuxedo-drivers (TUXEDO Computers),

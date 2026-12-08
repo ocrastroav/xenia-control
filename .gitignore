@@ -10,3 +10,6 @@ gpu-burn
 *.aml
 *.dsl
 ec-dump*.txt
+
+# python
+__pycache__/

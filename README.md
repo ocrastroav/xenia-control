@@ -35,6 +35,15 @@ estar en **corriente** para ver los 105W (en batería el firmware limita la GPU 
 - Perfil CLI: `sudo clevo-acpi-control status` · `sudo clevo-acpi-control set performance --force`
 - Perfil en batería: edita `/etc/clevo-profile.conf` (`BAT_PROFILE=...`).
 
+## Seguridad
+
+- **Protección térmica:** en modo manual, desde 85 °C los ventiladores van al 100% hasta bajar de 78 °C.
+- **Lecturas fallidas:** si la temperatura del CPU no se puede leer 3 veces seguidas, ventiladores al 100%.
+- **Permisos:** solo root y el grupo `xenia` pueden cambiar ajustes. El instalador te agrega al
+  grupo; cierra sesión y vuelve a entrar la primera vez. Sin el grupo, la GUI queda en solo lectura.
+- **Modelo:** el instalador y los servicios solo actúan en la placa `XENIA 15G`.
+  En otro equipo: `sudo bash install.sh --force-model` (bajo tu riesgo).
+
 ## Desinstalar
 
 ```bash

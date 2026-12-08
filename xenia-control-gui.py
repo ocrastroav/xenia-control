@@ -2,9 +2,17 @@
 # XENIA Control - GUI unificada (ventiladores + rendimiento).
 # Lee /run/clevo-fand.status y /run/clevo-profile.status;
 # escribe /run/clevo-fand.control y /run/clevo-profile.control (sin root).
+import os
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib
+
+NO_PERM = ("<span foreground='orange'>Solo lectura: tu usuario no está en el grupo "
+           "'xenia'. Cierra sesión y vuelve a entrar tras instalar.</span>")
+OVERRIDES = {
+    "thermal":  "<span foreground='red'>Protección térmica: 100% hasta que baje la temperatura</span>",
+    "failsafe": "<span foreground='red'>No se puede leer la temperatura: ventiladores al 100%</span>",
+}
 
 FAN_STATUS = "/run/clevo-fand.status"
 FAN_CONTROL = "/run/clevo-fand.control"
@@ -31,6 +39,13 @@ def read_status(path):
     except OSError:
         return None
     return d
+
+
+def val(st, key, unit):
+    v = st.get(key, "")
+    if not v or v.startswith("-"):
+        return "—"
+    return "%s %s" % (v, unit)
 
 
 def write_control(path, v):
@@ -73,12 +88,12 @@ class FanTab(Gtk.Grid):
         self.scale.connect("value-changed", self.on_slider)
         self.attach(self.scale, 0, 9, 3, 1)
 
-        box = Gtk.Box(spacing=6)
-        for name, val in (("Silencioso 35%", 35), ("Medio 60%", 60), ("Turbo 100%", 100)):
+        self.box = Gtk.Box(spacing=6)
+        for name, pct in (("Silencioso 35%", 35), ("Medio 60%", 60), ("Turbo 100%", 100)):
             b = Gtk.Button(label=name)
-            b.connect("clicked", self.on_preset, val)
-            box.pack_start(b, True, True, 0)
-        self.attach(box, 0, 10, 3, 1)
+            b.connect("clicked", self.on_preset, pct)
+            self.box.pack_start(b, True, True, 0)
+        self.attach(self.box, 0, 10, 3, 1)
 
         self.msg = Gtk.Label(xalign=0)
         self.attach(self.msg, 0, 11, 3, 1)
@@ -112,20 +127,28 @@ class FanTab(Gtk.Grid):
         if not st:
             self.msg.set_markup("<span foreground='red'>Servicio clevo-fand no activo</span>")
             return
-        self.lbl["cpu"].set_text("%s °C" % st.get("cpu", "—"))
-        self.lbl["gpu"].set_text("%s °C" % st.get("gpu", "—"))
-        self.lbl["f1"].set_text("%s rpm" % st.get("rpm1", "—"))
-        self.lbl["f2"].set_text("%s rpm" % st.get("rpm2", "—"))
+        self.lbl["cpu"].set_text(val(st, "cpu", "°C"))
+        self.lbl["gpu"].set_text(val(st, "gpu", "°C"))
+        self.lbl["f1"].set_text(val(st, "rpm1", "rpm"))
+        self.lbl["f2"].set_text(val(st, "rpm2", "rpm"))
         self.lbl["duty"].set_text("%s %%  (%s)" % (st.get("duty", "—"), st.get("mode", "")))
-        self.msg.set_text("")
-        self._sync = True
-        if st.get("mode") == "auto":
-            self.rb_auto.set_active(True)
-            self.scale.set_sensitive(False)
+
+        can_write = os.access(FAN_CONTROL, os.W_OK)
+        override = OVERRIDES.get(st.get("override", "none"))
+        if override:
+            self.msg.set_markup(override)
+        elif not can_write:
+            self.msg.set_markup(NO_PERM)
         else:
-            self.rb_manual.set_active(True)
-            self.scale.set_sensitive(True)
+            self.msg.set_text("")
+
+        manual = st.get("mode") != "auto"
+        self._sync = True
+        (self.rb_manual if manual else self.rb_auto).set_active(True)
         self._sync = False
+        for w in (self.rb_auto, self.rb_manual, self.box):
+            w.set_sensitive(can_write)
+        self.scale.set_sensitive(can_write and manual)
 
 
 class PerfTab(Gtk.Grid):
@@ -169,12 +192,18 @@ class PerfTab(Gtk.Grid):
         self.lbl_ac.set_text("Enchufado" if st.get("ac") == "1" else "Batería")
         self.lbl_cur.set_text(st.get("target", "?"))
         self.lbl_cpu.set_text("Turbo %s · máx %s MHz" % (st.get("turbo", "?"), st.get("cpumaxmhz", "?")))
-        self.msg.set_text("")
+        can_write = os.access(PROF_CONTROL, os.W_OK)
+        if can_write:
+            self.msg.set_text("")
+        else:
+            self.msg.set_markup(NO_PERM)
         mode = st.get("mode", "auto")
         key = mode if mode in self.radios else "auto"
         self._sync = True
         self.radios[key].set_active(True)
         self._sync = False
+        for rb in self.radios.values():
+            rb.set_sensitive(can_write)
 
 
 class App(Gtk.Window):

@@ -10,6 +10,19 @@ AC_PROFILE=performance
 BAT_PROFILE=quiet
 [ -r "$CONF" ] && . "$CONF"
 
+# Solo en la placa para la que se hizo: en otra laptop, SCMD/EC pueden significar otra cosa.
+board=$(cat /sys/class/dmi/id/board_name 2>/dev/null)
+if [ "$board" != "XENIA 15G" ] && [ "${XENIA_FORCE:-}" != "1" ]; then
+  echo "clevo-profiled: placa '$board' no soportada (se esperaba 'XENIA 15G'); no hago nada" >&2
+  exit 2
+fi
+
+valid_profile() {
+  case "$1" in performance|entertainment|saving|quiet) return 0 ;; *) return 1 ;; esac
+}
+valid_profile "$AC_PROFILE"  || AC_PROFILE=performance
+valid_profile "$BAT_PROFILE" || BAT_PROFILE=quiet
+
 # localizar el sysfs del adaptador de corriente
 ACONLINE=""
 for p in /sys/class/power_supply/AC*/online /sys/class/power_supply/ADP*/online /sys/class/power_supply/ACAD/online; do
@@ -41,14 +54,19 @@ apply_cpu() {
 
 modprobe acpi_call 2>/dev/null
 [ -e "$CONTROL" ] || echo auto > "$CONTROL"
-chmod 666 "$CONTROL" 2>/dev/null
+# Escribible solo por root y el grupo "xenia"; sin ese grupo, solo root.
+if getent group xenia >/dev/null && chgrp xenia "$CONTROL" 2>/dev/null; then
+  chmod 664 "$CONTROL"
+else
+  chmod 644 "$CONTROL"
+fi
 
 trap 'exit 0' TERM INT
 last=""
 tick=0
 while true; do
   mode=$(tr -d '[:space:]' < "$CONTROL" 2>/dev/null)
-  [ -z "$mode" ] && mode=auto
+  [ "$mode" = "auto" ] || valid_profile "$mode" || mode=auto
   if [ -n "$ACONLINE" ]; then online=$(cat "$ACONLINE" 2>/dev/null); else online=1; fi
   [ -z "$online" ] && online=1
 

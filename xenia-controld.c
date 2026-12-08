@@ -464,10 +464,16 @@ static int run_daemon(void) {
         } else if (verify) {
             if (prof_ok) actual_prof = profile_read();
             int nt = no_turbo_read();
-            int drift = (prof_ok && actual_prof >= 0 && actual_prof != want->id) ||
-                        (nt >= 0 && nt != want->no_turbo);
-            if (drift) {
-                logmsg("el perfil real no coincide con %s: lo reaplico", want->name);
+            int fw_drift = prof_ok && actual_prof >= 0 && actual_prof != want->id;
+            int turbo_drift = nt >= 0 && nt != want->no_turbo;
+            if (fw_drift || turbo_drift) {
+                const profile_t *was = profile_by_id(actual_prof);
+                if (fw_drift)
+                    logmsg("el perfil de firmware cambio a %s (se esperaba %s): lo reaplico",
+                           was ? was->name : "?", want->name);
+                if (turbo_drift)
+                    logmsg("el turbo cambio a %s (se esperaba %s): lo reaplico",
+                           nt ? "off" : "on", want->no_turbo ? "off" : "on");
                 if (prof_ok) profile_firmware_set(want);
                 cpu_apply(want);
                 if (prof_ok) actual_prof = profile_read();

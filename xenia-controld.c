@@ -133,6 +133,13 @@ static const profile_t *profile_by_id(long long id) {
     for (int i = 0; i < NPROFILES; i++) if (PROFILES[i].id == id) return &PROFILES[i];
     return NULL;
 }
+// Perfil interno que debe existir en la tabla. Si un cambio futuro lo rompe, mejor detenerse
+// con un mensaje claro que seguir con un puntero nulo.
+static const profile_t *profile_required(const char *n) {
+    const profile_t *p = profile_by_name(n);
+    if (!p) { fprintf(stderr, "error interno: falta el perfil '%s' en la tabla\n", n); abort(); }
+    return p;
+}
 
 // Curva con histeresis: sube un nivel al alcanzar 'up' del siguiente, baja al caer a 'down' del actual.
 static int curve_duty(int *level, int t) {
@@ -324,8 +331,8 @@ static void write_status(const char *s) {
 }
 
 static void load_config(const profile_t **ac, const profile_t **bat) {
-    *ac = profile_by_name("performance");
-    *bat = profile_by_name("quiet");
+    *ac = profile_required("performance");
+    *bat = profile_required("quiet");
     char buf[2048];
     if (read_text(CONF_PATH, buf, sizeof buf) && read_text(OLD_CONF_PATH, buf, sizeof buf)) return;
     for (char *line = strtok(buf, "\n"); line; line = strtok(NULL, "\n")) {

@@ -98,6 +98,15 @@ echo "== 2/7  Compilando y probando xenia-controld =="
 BUILD=$(mktemp -d)
 trap 'rm -rf "$BUILD"' EXIT
 gcc -O2 -Wall -Wextra -Werror -o "$BUILD/xenia-controld" "$DIR/xenia-controld.c"
+# Analisis estatico (GCC -fanalyzer). Avisa pero no bloquea: un GCC futuro con chequeos nuevos
+# no debe impedir reinstalar tras formatear. El selftest de abajo si bloquea.
+if AN=$(gcc -O2 -fanalyzer -Wall -Wextra -c -o /dev/null "$DIR/xenia-controld.c" 2>&1) && \
+   ! grep -q "warning:" <<< "$AN"; then
+  echo "   analizador estatico: sin avisos"
+else
+  echo "   AVISO del analizador estatico (no bloquea la instalacion):"
+  grep -E "warning:|error:" <<< "$AN" | sed 's/^/     /'
+fi
 "$BUILD/xenia-controld" selftest | tail -1
 "$BUILD/xenia-controld" selftest >/dev/null || { echo "selftest fallo: no instalo"; exit 1; }
 

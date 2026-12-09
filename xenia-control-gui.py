@@ -153,6 +153,7 @@ class FanPage(Adw.PreferencesPage):
         self._sync = False
         self._user_until = 0.0     # no pisar el deslizador mientras el usuario lo mueve
         self._debounce = 0
+        self._last_duty = None     # ultima velocidad conocida (para entrar a Manual sin saltos)
 
         self.c_cpu = StatCard("xenia-temp-symbolic", "CPU")
         self.c_gpu = StatCard("xenia-temp-symbolic", "GPU")
@@ -186,6 +187,7 @@ class FanPage(Adw.PreferencesPage):
         self.scale.set_digits(0)
         self.scale.set_value_pos(Gtk.PositionType.LEFT)
         self.scale.set_format_value_func(lambda _s, v: "%d %%" % v)
+        self.scale.set_value(60)
         self.scale.connect("value-changed", self.on_scale)
         row.add_suffix(self.scale)
         self.manual.add(row)
@@ -202,7 +204,16 @@ class FanPage(Adw.PreferencesPage):
         if self._sync:
             return
         name = self.modes.get_active_name()
-        write_control(FAN_CTL, int(self.scale.get_value()) if name == "manual" else name)
+        if name == "manual":
+            # Entrar a Manual en la velocidad actual (redondeada a 5 %), o 60 % si venia del BIOS.
+            pct = 60 if self._last_duty is None else max(5, min(100, int(round(self._last_duty / 5.0)) * 5))
+            self._user_until = time.monotonic() + 4
+            self._sync = True
+            self.scale.set_value(pct)
+            self._sync = False
+            write_control(FAN_CTL, pct)
+        else:
+            write_control(FAN_CTL, name)
         self.manual.set_visible(name == "manual")
 
     def on_scale(self, *_):
@@ -240,15 +251,21 @@ class FanPage(Adw.PreferencesPage):
         mode = st.get("fan_mode", "auto")
         duty = num(st, "duty")
         override = st.get("override", "none")
+        self._last_duty = duty if mode != "bios" else None
         if mode == "bios" or duty is None:
             self.speed.set_title("Automática del BIOS")
             self.speed.set_subtitle("El firmware decide según la temperatura")
             self.level.set_visible(False)
         else:
+            target = num(st, "target")
+            if mode == "auto" and target is not None and target != duty:
+                curve = "Curva XENIA · %s a %d %%" % ("subiendo" if target > duty else "bajando", target)
+            else:
+                curve = "Curva XENIA según la temperatura"
             self.speed.set_title("%d %%" % duty)
             self.speed.set_subtitle({"thermal": "Protección térmica activa",
                                      "failsafe": "Sin lectura de temperatura"}.get(
-                override, "Curva XENIA según la temperatura" if mode == "auto" else "Fijada manualmente"))
+                override, curve if mode == "auto" else "Fijada manualmente"))
             self.level.set_visible(True)
             self.level.set_value(duty)
 

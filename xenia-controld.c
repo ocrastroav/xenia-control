@@ -68,18 +68,23 @@ extern char **environ;
 #define EXIT_NOACPI   3        // sin acpi_call (systemd no reinicia)
 
 // ------------------------------------------------------------------ datos
-typedef struct { int up, down, duty; } step_t;
-// Piso 25% en reposo (medido: ~2200 rpm, CPU 53 C). Umbrales por encima del reposo.
-static const step_t CURVE[] = {
-    {  0,  0,  25 },
-    { 60, 54,  40 },
-    { 67, 61,  55 },
-    { 73, 68,  65 },
-    { 79, 74,  78 },
-    { 85, 80,  90 },
-    { 90, 86, 100 },
+// Curva XENIA: puntos (temperatura -> %), con interpolacion lineal entre ellos.
+// Piso 25% en reposo (medido: ~2200 rpm, CPU 53-56 C).
+typedef struct { int t, duty; } point_t;
+static const point_t CURVE[] = {
+    { 57,  25 },
+    { 62,  40 },
+    { 67,  55 },
+    { 73,  65 },
+    { 79,  78 },
+    { 85,  90 },
+    { 90, 100 },
 };
 #define NCURVE ((int)(sizeof CURVE / sizeof CURVE[0]))
+#define HYST_C     4       // para bajar, la temperatura debe caer 4 C bajo la referencia...
+#define DECAY_TICKS 5      // ...o quedarse estable: la referencia baja 1 C cada 10 s hasta alcanzarla
+#define RAMP_UP    6       // subida maxima por tick: 3 %/s (25 -> 100 en ~25 s)
+#define RAMP_DOWN  2       // bajada maxima por tick: 1 %/s (mas lenta: menos vaiven)
 
 typedef struct { const char *name; int id; int no_turbo; const char *ppd; } profile_t;
 static const profile_t PROFILES[] = {
@@ -141,11 +146,32 @@ static const profile_t *profile_required(const char *n) {
     return p;
 }
 
-// Curva con histeresis: sube un nivel al alcanzar 'up' del siguiente, baja al caer a 'down' del actual.
-static int curve_duty(int *level, int t) {
-    while (*level < NCURVE - 1 && t >= CURVE[*level + 1].up) (*level)++;
-    while (*level > 0 && t <= CURVE[*level].down) (*level)--;
-    return CURVE[*level].duty;
+static int curve_interp(int t) {
+    if (t <= CURVE[0].t) return CURVE[0].duty;
+    for (int i = 1; i < NCURVE; i++)
+        if (t < CURVE[i].t) {
+            const point_t *a = &CURVE[i - 1], *b = &CURVE[i];
+            int dt = b->t - a->t;
+            return a->duty + ((b->duty - a->duty) * (t - a->t) + dt / 2) / dt;
+        }
+    return CURVE[NCURVE - 1].duty;
+}
+// Histeresis: la referencia sube con la temperatura al instante; baja de inmediato solo si la
+// temperatura cae mas de HYST_C grados (y la sigue a esa distancia). Si la temperatura queda estable
+// dentro del margen, la referencia baja 1 C cada DECAY_TICKS hasta alcanzarla (vuelve al piso en reposo).
+typedef struct { int ref, hold; } curve_state_t;       // ref < 0 = sin referencia
+static int curve_duty(curve_state_t *c, int t) {
+    if (c->ref < 0 || t >= c->ref) { c->ref = t; c->hold = 0; }
+    else if (t < c->ref - HYST_C) { c->ref = t + HYST_C; c->hold = 0; }
+    else if (++c->hold >= DECAY_TICKS) { c->ref--; c->hold = 0; }
+    return curve_interp(c->ref);
+}
+// Rampa: limita cuanto cambia la velocidad por tick. 'urgent' (calor) salta directo.
+static int ramp(int cur, int target, int urgent) {
+    if (cur < 0 || urgent) return target;
+    if (target > cur) return target - cur > RAMP_UP ? cur + RAMP_UP : target;
+    if (target < cur) return cur - target > RAMP_DOWN ? cur - RAMP_DOWN : target;
+    return cur;
 }
 
 static int temp_ok(int t) { return t > 0 && t < 120; }
@@ -401,7 +427,8 @@ static int run_daemon(void) {
     int prof_ok = profile_supported();
     if (!prof_ok) logmsg("el firmware no admite cambio de perfil (PSF4 sin bit 0x04); solo CPU");
 
-    int level = 0, hot = 0, temp_fails = 0, last_t = -1;
+    curve_state_t cs = { -1, 0 };
+    int hot = 0, temp_fails = 0, last_t = -1, prev_duty = -1;
     int fan_fails = 0, applied_duty = -1, bios_active = 0, fan_error = 0;
     int last_fan_mode = -1, last_fan_bad = 0, last_prof_bad = 0;
     const profile_t *applied_prof = NULL;
@@ -445,18 +472,22 @@ static int run_daemon(void) {
 
         const char *override = "none";
         int duty = -1;                      // -1 = auto del BIOS
+        int target = -1;                    // a donde va la rampa (solo curva)
+        if (fan_mode != FAN_AUTO) cs.ref = -1;
         if (fan_error) {
             override = "error";
         } else if (fan_mode != FAN_BIOS && (temp_fails >= FAIL_MAX || t < 0)) {
             duty = 100; override = "failsafe";
         } else if (fan_mode == FAN_AUTO) {
-            duty = curve_duty(&level, t);
+            target = curve_duty(&cs, t);
+            duty = ramp(prev_duty, target, t >= T_HOT);
             hot = 0;
         } else if (fan_mode == FAN_MANUAL) {
             duty = manual;
             if (t >= T_HOT) hot = 1; else if (t <= T_COOL) hot = 0;
             if (hot && duty < 100) { duty = 100; override = "thermal"; }
         }
+        prev_duty = duty;
         if (fan_mode != last_fan_mode) { logmsg("ventiladores: modo %s", FAN_MODE_NAME[fan_mode]); last_fan_mode = fan_mode; }
 
         if (!fan_error) {
@@ -520,11 +551,11 @@ static int run_daemon(void) {
         const profile_t *act = profile_by_id(actual_prof);
         char st[1024];
         snprintf(st, sizeof st,
-                 "cpu=%d\ngpu=%d\nrpm1=%d\nrpm2=%d\nfan_mode=%s\nduty=%d\noverride=%s\n"
+                 "cpu=%d\ngpu=%d\nrpm1=%d\nrpm2=%d\nfan_mode=%s\nduty=%d\ntarget=%d\noverride=%s\n"
                  "profile_mode=%s\nprofile_target=%s\nprofile_actual=%s\nprofile_supported=%d\n"
                  "ac=%d\nturbo=%s\ncpumaxmhz=%d\n",
                  temp_ok(cpu) ? cpu : -1, temp_ok(gpu) ? gpu : -1, r1, r2,
-                 FAN_MODE_NAME[fan_mode], duty, override,
+                 FAN_MODE_NAME[fan_mode], duty, target < 0 ? duty : target, override,
                  prof_auto ? "auto" : want->name, want->name, act ? act->name : "?", prof_ok,
                  ac, no_turbo_read() == 0 ? "on" : "off", cpu_max_mhz());
         write_status(st);
@@ -546,18 +577,36 @@ static void check(int cond, const char *what) {
 }
 static int run_selftest(void) {
     printf("curva:\n");
-    int lv = 0;
-    check(curve_duty(&lv, 45) == 25, "45 C -> 25% (piso)");
-    check(curve_duty(&lv, 56) == 25, "56 C -> 25% (reposo medido)");
-    check(curve_duty(&lv, 60) == 40, "60 C -> 40%");
-    check(curve_duty(&lv, 56) == 40, "56 C bajando -> sigue 40% (histeresis)");
-    check(curve_duty(&lv, 54) == 25, "54 C -> vuelve a 25%");
-    check(curve_duty(&lv, 95) == 100, "95 C -> 100% (salta varios niveles)");
-    check(curve_duty(&lv, 87) == 100, "87 C bajando -> sigue 100%");
-    check(curve_duty(&lv, 30) == 25, "30 C -> 25% (baja varios niveles)");
+    check(curve_interp(45) == 25 && curve_interp(56) == 25, "45/56 C -> 25% (piso, reposo medido)");
+    check(curve_interp(62) == 40 && curve_interp(90) == 100, "puntos exactos: 62 C 40%, 90 C 100%");
+    check(curve_interp(60) == 34, "60 C -> 34% (interpolado entre 57 y 62)");
+    check(curve_interp(76) == 72, "76 C -> 72% (interpolado entre 73 y 79)");
+    check(curve_interp(110) == 100, "110 C -> 100% (tope)");
+    int mono = 1;
+    for (int t = 30; t < 110; t++) if (curve_interp(t + 1) < curve_interp(t)) mono = 0;
+    check(mono, "curva monotona 30-110 C");
     for (int i = 1; i < NCURVE; i++)
-        check(CURVE[i].down < CURVE[i].up && CURVE[i].up > CURVE[i - 1].up &&
-              CURVE[i].duty >= CURVE[i - 1].duty, "curva monotona con histeresis");
+        check(CURVE[i].t > CURVE[i - 1].t && CURVE[i].duty >= CURVE[i - 1].duty, "puntos ordenados");
+    curve_state_t cs = { -1, 0 };
+    check(curve_duty(&cs, 70) == curve_interp(70), "70 C -> curva directa");
+    check(curve_duty(&cs, 67) == curve_interp(70), "baja a 67 C -> se mantiene (histeresis 4 C)");
+    check(curve_duty(&cs, 64) == curve_interp(68), "baja a 64 C -> sigue 4 C atras (68 C)");
+    check(curve_duty(&cs, 72) == curve_interp(72), "sube a 72 C -> sube al instante");
+    cs = (curve_state_t){ -1, 0 };
+    curve_duty(&cs, 62); curve_duty(&cs, 55);              // enfria: referencia en 59
+    int last = 0;
+    for (int i = 0; i < 40; i++) last = curve_duty(&cs, 55);
+    check(cs.ref == 55 && last == 25, "estable en 55 C -> la referencia baja sola y vuelve al piso 25%");
+    printf("rampa:\n");
+    check(ramp(-1, 60, 0) == 60, "sin velocidad previa (BIOS) -> directo");
+    check(ramp(25, 100, 0) == 31, "25 -> 100: sube 6 por tick");
+    check(ramp(97, 100, 0) == 100, "97 -> 100: llega sin pasarse");
+    check(ramp(100, 25, 0) == 98, "100 -> 25: baja 2 por tick");
+    check(ramp(26, 25, 0) == 25, "26 -> 25: llega sin pasarse");
+    check(ramp(25, 100, 1) == 100, "calor (>= 85 C): directo a 100");
+    int d2 = 25, n = 0;
+    while (d2 < 100 && n < 50) { d2 = ramp(d2, 100, 0); n++; }
+    check(n == 13, "25 -> 100 en 13 ticks (~26 s)");
 
     printf("control de ventilador:\n");
     int m, d = -1;

@@ -2,7 +2,7 @@
 
 Control completo de **XENIA 15G** (barebone Tongfang/Clevo, i7-14700HX + RTX 4060) en Ubuntu:
 
-- **Ventiladores** con curva silenciosa en reposo (25%), automático del BIOS o manual.
+- **Ventiladores** con curva suave y silenciosa en reposo (25%), automático del BIOS o manual.
 - **Perfil de firmware** "performance": límites de potencia altos para CPU (PL1/PL2 135/162 W) y GPU.
 - **CPU** con Turbo + frecuencia máxima (y PL1/PL2 altos del perfil firmware).
 - Cambio **automático según corriente/batería** (performance enchufado, ahorro en batería).
@@ -101,8 +101,10 @@ sudo bash install.sh --uninstall
 
 - Comandos ACPI leídos del DSDT de este equipo y probados en él. `0x68` admite 4 canales;
   solo 2 ventiladores reportan rpm (`0xD0`–`0xD3` del EC), el central no tiene tacómetro.
-- Curva automática: 25% hasta 60 °C, luego 40/55/65/78/90/100% con histéresis.
-  En reposo a 25%: ~2200 rpm y CPU ~53 °C.
+- Curva automática **suave**: 25% hasta 57 °C y luego interpolada entre 40% (62 °C), 55% (67 °C),
+  65% (73 °C), 78% (79 °C), 90% (85 °C) y 100% (90 °C). Sube como máximo 3%/s y baja 1%/s
+  (desde 85 °C sube de golpe). Para bajar espera a que la temperatura caiga 4 °C, o a que se quede
+  estable unos segundos: sin escalones audibles ni vaivén, y en reposo vuelve al 25%. En reposo a 25%: ~2200 rpm y CPU ~53 °C.
 - **GPU, medido:** el driver permite hasta 105 W en perfil performance, pero sin Dynamic Boost el límite
   real es **70 W**. Con `nvidia-powerd` (Dynamic Boost) subió a 80 W y la GPU consumió como máximo ~79 W.
 - **`nvidia-powerd` original frena el CPU:** al detectar carga de GPU baja el CPU a su reloj base

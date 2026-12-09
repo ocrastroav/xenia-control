@@ -46,12 +46,18 @@ Tus elecciones (modo de ventilador y perfil) se conservan al reiniciar.
 
 | Opción | Qué hace |
 |---|---|
-| *(ninguna)* | Instala o actualiza. `nvidia-powerd` queda enmascarado: CPU libre, GPU a 70 W. |
-| `--gpu-boost` | Dynamic Boost de NVIDIA **sin** frenar el CPU: `nvidia-powerd` corre sin permiso de escribir la frecuencia del CPU. Cuando la GPU trabaja sola puede usar hasta **105 W**: **+4% a +17%** según la carga (más en cargas pesadas por MHz, como FP32 o juegos exigentes); con CPU+GPU a la vez no cambia nada. Útil para juegos o modelos de IA que caben completos en la VRAM. Se recuerda entre reinstalaciones. |
-| `--no-gpu-boost` | Vuelve al modo por defecto. |
+| *(ninguna)* | Instala o actualiza, con el **GPU boost activado** (ver abajo). Respeta la elección previa si lo apagaste. |
+| `--no-gpu-boost` | Apaga el GPU boost: `nvidia-powerd` enmascarado, GPU fija en 70 W. Se recuerda entre reinstalaciones. |
+| `--gpu-boost` | Lo vuelve a activar. |
 | `--keep-nvidia-powerd` | `nvidia-powerd` original (frena el CPU; el daemon lo deshace cada 30 s). No recomendado. |
 | `--force-model` | Instalar en otra placa (bajo tu riesgo). |
 | `--uninstall` | Desinstala y restaura `nvidia-powerd`. |
+
+**GPU boost (por defecto):** Dynamic Boost de NVIDIA **sin** que pueda frenar el CPU. `nvidia-powerd`
+corre sin permiso de escribir la frecuencia (`/sys/devices/system/cpu`) ni los límites de potencia (RAPL,
+`/sys/devices/virtual/powercap`) del CPU, con su registro silenciado. Cuando la GPU trabaja sola usa hasta
+**105 W**: **+3.7% a +16.5%** según la carga (más en cargas pesadas por MHz, como FP32 o juegos exigentes);
+con CPU+GPU a la vez el resultado es igual que sin boost. En reposo cuesta ~0.06% de CPU y la GPU sigue en ~3 W.
 
 ## Arquitectura
 
@@ -97,11 +103,11 @@ sudo bash install.sh --uninstall
   En reposo a 25%: ~2200 rpm y CPU ~53 °C.
 - **GPU, medido:** el driver permite hasta 105 W en perfil performance, pero sin Dynamic Boost el límite
   real es **70 W**. Con `nvidia-powerd` (Dynamic Boost) subió a 80 W y la GPU consumió como máximo ~79 W.
-- **`nvidia-powerd` se enmascara por defecto:** al detectar carga de GPU baja el CPU a su reloj base
+- **`nvidia-powerd` original frena el CPU:** al detectar carga de GPU baja el CPU a su reloj base
   (`scaling_max_freq` 2100/1500 MHz) y no lo devuelve. Medido con CPU+GPU a la vez: con él, CPU a
-  38 W / 1.8 GHz y GPU ~74 W; sin él, CPU a 107 W / 3.3 GHz y GPU ~67 W. Ver `--gpu-boost` para
-  tener el Dynamic Boost sin ese efecto. El daemon igual devuelve el límite del CPU al máximo
-  si cualquier programa lo baja (revisión cada 30 s).
+  38 W / 1.8 GHz y GPU ~74 W; sin él, CPU a 107 W / 3.3 GHz y GPU ~67 W. Por eso el GPU boost lo
+  ejecuta sin acceso al CPU. El daemon además devuelve el límite de frecuencia al máximo si cualquier
+  programa lo baja (revisión cada 30 s).
 - **Carga pesada de GPU** (cuBLAS FP16, Tensor Cores): a 70 W queda frenada por potencia en ~2500 MHz
   (30.0 TFLOPS); con `--gpu-boost` llega a su reloj máximo real de 2610 MHz con ~77 W (31.1 TFLOPS, +3.7%).
   En FP32 (núcleos CUDA, más potencia por MHz) a 70 W queda en 2072 MHz (7.9 TFLOPS); con `--gpu-boost`

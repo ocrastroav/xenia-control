@@ -7,8 +7,8 @@
 #  Uso:  sudo bash install.sh                 (instalar / actualizar)
 #        sudo bash install.sh --uninstall
 #        sudo bash install.sh --force-model   (otra placa: bajo tu riesgo)
-#        sudo bash install.sh --gpu-boost     (Dynamic Boost de GPU sin frenar el CPU; ~+4% solo GPU)
-#        sudo bash install.sh --no-gpu-boost  (volver al modo por defecto)
+#        sudo bash install.sh --no-gpu-boost  (apagar el Dynamic Boost de GPU; por defecto va activado)
+#        sudo bash install.sh --gpu-boost     (volver a activarlo)
 #        sudo bash install.sh --keep-nvidia-powerd  (nvidia-powerd original: frena el CPU)
 # ============================================================================
 set -e
@@ -22,7 +22,7 @@ BOARD_EXPECTED="XENIA 15G"
 ACTION=install
 FORCE_MODEL=0
 KEEP_POWERD=0
-GPU_BOOST=""                                  # "" = recordar la eleccion anterior
+GPU_BOOST=""                                  # "" = recordar la eleccion anterior (por defecto: on)
 POWERD_MARK=/var/lib/xenia/.nvidia-powerd-masked
 BOOST_MARK=/var/lib/xenia/gpu-boost
 BOOST_CONF=/etc/systemd/system/nvidia-powerd.service.d/xenia-gpu-boost.conf
@@ -136,17 +136,20 @@ if [[ ! -e /etc/xenia-control.conf ]]; then
 fi
 
 echo "== Dynamic Boost de NVIDIA (nvidia-powerd) =="
-# Medido en este equipo: nvidia-powerd baja el CPU a su reloj base (scaling_max_freq) en cuanto
-# la GPU trabaja y no lo devuelve; a cambio la GPU gana ~3.7% solo cuando trabaja sola.
-#   mask  (defecto)     : enmascarado. CPU libre, GPU a 70 W.
-#   boost (--gpu-boost) : corre sin permiso de escribir /sys/devices/system/cpu (no puede frenar
-#                         el CPU) y con su registro silenciado (falla ~7 escrituras/s). GPU hasta
-#                         ~77 W cuando trabaja sola; con CPU+GPU no cambia nada.
-#   keep                : nvidia-powerd original (frena el CPU; el daemon lo deshace cada 30 s).
+# Medido en este equipo: nvidia-powerd original baja el CPU a su reloj base (scaling_max_freq) en
+# cuanto la GPU trabaja y no lo devuelve. Modos:
+#   boost (defecto)        : corre sin permiso de escribir la frecuencia ni los limites de potencia
+#                            (RAPL) del CPU, con su registro silenciado (falla ~7 escrituras/s).
+#                            GPU sola: hasta 105 W, +3.7% (Tensor) a +16.5% (FP32); CPU+GPU: igual.
+#   mask  (--no-gpu-boost) : enmascarado. CPU libre, GPU a 70 W.
+#   keep  (--keep-...)     : nvidia-powerd original (frena el CPU; el daemon lo deshace cada 30 s).
+# La eleccion se guarda en $BOOST_MARK ("on"/"off"; un archivo vacio de versiones previas = on).
 mkdir -p /var/lib/xenia
 if [[ $KEEP_POWERD -eq 1 ]]; then PMODE=keep
-elif [[ "$GPU_BOOST" == 1 || ( -z "$GPU_BOOST" && -e $BOOST_MARK ) ]]; then PMODE=boost
-else PMODE=mask; fi
+elif [[ "$GPU_BOOST" == 1 ]]; then PMODE=boost
+elif [[ "$GPU_BOOST" == 0 ]]; then PMODE=mask
+elif [[ "$(cat "$BOOST_MARK" 2>/dev/null)" == off ]]; then PMODE=mask
+else PMODE=boost; fi
 
 if ! systemctl list-unit-files nvidia-powerd.service >/dev/null 2>&1; then
   echo "   nvidia-powerd no instalado"
@@ -156,25 +159,27 @@ else
   fi
   case $PMODE in
     mask)
-      rm -f "$BOOST_CONF" "$BOOST_MARK"; rmdir "$(dirname "$BOOST_CONF")" 2>/dev/null || true
+      rm -f "$BOOST_CONF"; rmdir "$(dirname "$BOOST_CONF")" 2>/dev/null || true
+      echo off > "$BOOST_MARK"
       systemctl daemon-reload
       if [[ "$(systemctl is-enabled nvidia-powerd.service 2>/dev/null)" != masked ]]; then
         systemctl mask --now nvidia-powerd.service >/dev/null 2>&1 && touch "$POWERD_MARK"
       fi
-      echo "   enmascarado (CPU libre). GPU boost: sudo bash $0 --gpu-boost" ;;
+      echo "   GPU boost apagado (--no-gpu-boost): nvidia-powerd enmascarado. Activarlo: sudo bash $0 --gpu-boost" ;;
     boost)
       mkdir -p "$(dirname "$BOOST_CONF")"
       cat > "$BOOST_CONF" <<'EOF'
-# XENIA Control --gpu-boost: Dynamic Boost para la GPU sin dejar que nvidia-powerd frene el CPU.
+# XENIA Control (GPU boost): Dynamic Boost para la GPU sin dejar que nvidia-powerd frene el CPU,
+# ni por frecuencia (cpufreq) ni por limites de potencia (RAPL / powercap).
 [Service]
-ReadOnlyPaths=/sys/devices/system/cpu
+ReadOnlyPaths=/sys/devices/system/cpu /sys/devices/virtual/powercap
 # nvidia-powerd registra un error (prioridad info) por cada escritura al CPU que se le niega
 LogLevelMax=notice
 EOF
-      touch "$BOOST_MARK"; rm -f "$POWERD_MARK"
+      echo on > "$BOOST_MARK"; rm -f "$POWERD_MARK"
       systemctl daemon-reload
       systemctl restart nvidia-powerd.service
-      echo "   GPU boost activado: nvidia-powerd $(systemctl is-active nvidia-powerd), sin acceso al CPU" ;;
+      echo "   GPU boost activado (por defecto): nvidia-powerd $(systemctl is-active nvidia-powerd), sin acceso al CPU. Apagarlo: --no-gpu-boost" ;;
     keep)
       rm -f "$BOOST_CONF" "$BOOST_MARK" "$POWERD_MARK"; rmdir "$(dirname "$BOOST_CONF")" 2>/dev/null || true
       systemctl daemon-reload

@@ -211,7 +211,8 @@ journalctl -u xenia-controld -b --no-pager -n 6 -o cat 2>/dev/null | sed 's/^/  
 echo
 echo "  GUI: 'XENIA Control' en el menu, o:  xenia-control"
 echo "  CLI: xenia-controld status"
-echo "  nvidia-powerd: $(systemctl is-enabled nvidia-powerd 2>/dev/null || echo no-instalado) | limite CPU P-max: $(( $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq)/1000 )) MHz"
+PD_STATE=$(systemctl is-enabled nvidia-powerd 2>/dev/null || true)
+echo "  nvidia-powerd: ${PD_STATE:-no-instalado} | limite CPU P-max: $(( $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq)/1000 )) MHz"
 if [[ $NEW_MEMBER -eq 1 ]]; then
   echo
   echo "  IMPORTANTE: cierra sesion y vuelve a entrar para que la GUI pueda"

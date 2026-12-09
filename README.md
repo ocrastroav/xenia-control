@@ -47,7 +47,7 @@ Tus elecciones (modo de ventilador y perfil) se conservan al reiniciar.
 | Opción | Qué hace |
 |---|---|
 | *(ninguna)* | Instala o actualiza. `nvidia-powerd` queda enmascarado: CPU libre, GPU a 70 W. |
-| `--gpu-boost` | Dynamic Boost de NVIDIA **sin** frenar el CPU: `nvidia-powerd` corre sin permiso de escribir la frecuencia del CPU. La GPU sube hasta ~77 W (**+3.7%**) cuando trabaja sola; con CPU+GPU a la vez no cambia nada. Útil para juegos o modelos de IA que caben completos en la VRAM. Se recuerda entre reinstalaciones. |
+| `--gpu-boost` | Dynamic Boost de NVIDIA **sin** frenar el CPU: `nvidia-powerd` corre sin permiso de escribir la frecuencia del CPU. Cuando la GPU trabaja sola puede usar hasta **105 W**: **+4% a +18%** según la carga (más en cargas pesadas por MHz, como FP32 o juegos exigentes); con CPU+GPU a la vez no cambia nada. Útil para juegos o modelos de IA que caben completos en la VRAM. Se recuerda entre reinstalaciones. |
 | `--no-gpu-boost` | Vuelve al modo por defecto. |
 | `--keep-nvidia-powerd` | `nvidia-powerd` original (frena el CPU; el daemon lo deshace cada 30 s). No recomendado. |
 | `--force-model` | Instalar en otra placa (bajo tu riesgo). |
@@ -103,7 +103,9 @@ sudo bash install.sh --uninstall
   tener el Dynamic Boost sin ese efecto. El daemon igual devuelve el límite del CPU al máximo
   si cualquier programa lo baja (revisión cada 30 s).
 - **Carga pesada de GPU** (cuBLAS FP16, Tensor Cores): a 70 W queda frenada por potencia en ~2500 MHz
-  (30.0 TFLOPS); con `--gpu-boost` llega a su reloj máximo real de 2610 MHz con ~77 W (31.1 TFLOPS).
+  (30.0 TFLOPS); con `--gpu-boost` llega a su reloj máximo real de 2610 MHz con ~77 W (31.1 TFLOPS, +3.7%).
+  En FP32 (núcleos CUDA, más potencia por MHz) a 70 W queda en 2070 MHz (~7.8 TFLOPS); con `--gpu-boost`
+  sostiene **~105 W** a ~2420 MHz (9.2 TFLOPS, ~+18%) con 70 °C.
   El cargador aguanta CPU (~107 W) y GPU a la vez sin descargar la batería.
 - `nvidia-smi -pl` está bloqueado en laptops con driver ≥550.
 - Tras actualizar el kernel no hace falta nada: `acpi-call-dkms` se reconstruye solo.

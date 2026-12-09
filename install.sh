@@ -17,6 +17,8 @@ BIN=/usr/local/bin
 SYSD=/etc/systemd/system
 APPS=/usr/share/applications
 ICON=/usr/share/icons/hicolor/scalable/apps/xenia-control.svg
+SHARE=/usr/share/xenia-control                  # iconos propios de la GUI
+DESKTOP=$APPS/io.github.ocrastroav.XeniaControl.desktop   # mismo nombre que el ID de la app (icono en el dock)
 BOARD_EXPECTED="XENIA 15G"
 
 ACTION=install
@@ -48,7 +50,7 @@ remove_legacy() {
         "$SYSD"/clevo-performance.service "$SYSD"/clevo-performance-resume.service
   rm -f "$BIN"/clevo-fanctl "$BIN"/clevo-profiled "$BIN"/clevo-acpi-control \
         "$BIN"/clevo-fan-gui "$BIN"/clevo-profile-gui
-  rm -f "$APPS"/clevo-fan-gui.desktop "$APPS"/clevo-profile-gui.desktop
+  rm -f "$APPS"/clevo-fan-gui.desktop "$APPS"/clevo-profile-gui.desktop "$APPS"/xenia-control.desktop
   rm -f /run/clevo-fand.* /run/clevo-profile.* /etc/modules-load.d/acpi_call.conf
 }
 
@@ -58,7 +60,8 @@ if [[ "$ACTION" == "uninstall" ]]; then
   systemctl disable --now xenia-controld.service >/dev/null 2>&1 || true
   remove_legacy
   rm -f "$SYSD"/xenia-controld.service "$BIN"/xenia-controld "$BIN"/xenia-control \
-        "$APPS"/xenia-control.desktop "$ICON" /etc/modules-load.d/xenia-control.conf
+        "$DESKTOP" "$ICON" /etc/modules-load.d/xenia-control.conf
+  rm -rf "$SHARE"
   rm -f "$BOOST_CONF" "$BOOST_MARK"
   rmdir "$(dirname "$BOOST_CONF")" 2>/dev/null || true
   if [[ -e $POWERD_MARK ]]; then
@@ -91,7 +94,7 @@ echo "== 1/7  Dependencias (apt) =="
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y >/dev/null 2>&1 || true
 apt-get install -y build-essential dkms "linux-headers-$(uname -r)" \
-                   acpi-call-dkms python3-gi gir1.2-gtk-3.0 >/dev/null
+                   acpi-call-dkms python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 >/dev/null
 echo "   ok"
 
 echo "== 2/7  Compilando y probando xenia-controld =="
@@ -133,6 +136,7 @@ remove_legacy
 install -m 755 "$BUILD/xenia-controld"       "$BIN/xenia-controld"
 install -m 755 "$DIR/xenia-control-gui.py"   "$BIN/xenia-control"
 install -Dm 644 "$DIR/xenia-control.svg"     "$ICON"
+install -Dm 644 -t "$SHARE/icons" "$DIR"/icons/*.svg
 if [[ ! -e /etc/xenia-control.conf ]]; then
   if [[ -e /etc/clevo-profile.conf ]]; then          # migrar config anterior
     sed -e 's/^AC_PROFILE=/ac_profile=/' -e 's/^BAT_PROFILE=/bat_profile=/' \
@@ -237,11 +241,12 @@ SystemCallArchitectures=native
 WantedBy=multi-user.target
 EOF
 
-cat > "$APPS/xenia-control.desktop" <<'EOF'
+cat > "$DESKTOP" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=XENIA Control
 Comment=Ventiladores, GPU y rendimiento
+Keywords=ventilador;fan;gpu;cpu;rendimiento;temperatura;
 Exec=/usr/local/bin/xenia-control
 Icon=xenia-control
 Terminal=false

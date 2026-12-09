@@ -10,9 +10,11 @@ Control completo de **XENIA 15G** (barebone Tongfang/Clevo, i7-14700HX + RTX 406
 
 ## Capturas
 
-| Ventiladores | Rendimiento |
-|:---:|:---:|
-| ![Pestaña de ventiladores](docs/gui-ventiladores.png) | ![Pestaña de rendimiento](docs/gui-rendimiento.png) |
+| Ventiladores | Modo manual | Rendimiento |
+|:---:|:---:|:---:|
+| ![Pestaña de ventiladores](docs/gui-ventiladores.png) | ![Modo manual](docs/gui-manual.png) | ![Pestaña de rendimiento](docs/gui-rendimiento.png) |
+
+GUI en GTK4 + libadwaita: sigue el modo claro/oscuro y el color de acento de GNOME.
 
 ## Instalación (incluido tras formatear)
 
@@ -23,7 +25,7 @@ sudo bash install.sh
 ```
 
 Instala dependencias (`build-essential`, `dkms`, headers del kernel, `acpi-call-dkms`,
-`python3-gi`, `gir1.2-gtk-3.0`), compila y prueba el daemon (`selftest`), instala el servicio
+`python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`), compila y prueba el daemon (`selftest`), instala el servicio
 y la GUI, y arranca todo. Actualiza en sitio desde versiones anteriores.
 
 Requisitos: Ubuntu, Secure Boot **desactivado** (para que cargue `acpi_call` sin firmar),

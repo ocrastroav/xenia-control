@@ -2,11 +2,11 @@
 
 Control completo de **XENIA 15G** (barebone Tongfang/Clevo, i7-14700HX + RTX 4060) en Ubuntu:
 
-- 🌀 **Ventiladores** con curva silenciosa en reposo (25%), automático del BIOS o manual.
-- 🎮 **Perfil de firmware** "performance": límites de potencia altos para CPU (PL1/PL2 135/162 W) y GPU.
-- ⚡ **CPU** con Turbo + frecuencia máxima (y PL1/PL2 altos del perfil firmware).
-- 🔌 Cambio **automático según corriente/batería** (performance enchufado, ahorro en batería).
-- 🖥️ Una sola **GUI** con pestañas (Ventiladores + Rendimiento) que muestra el estado real.
+- **Ventiladores** con curva silenciosa en reposo (25%), automático del BIOS o manual.
+- **Perfil de firmware** "performance": límites de potencia altos para CPU (PL1/PL2 135/162 W) y GPU.
+- **CPU** con Turbo + frecuencia máxima (y PL1/PL2 altos del perfil firmware).
+- Cambio **automático según corriente/batería** (performance enchufado, ahorro en batería).
+- Una sola **GUI** con pestañas (Ventiladores + Rendimiento) que muestra el estado real.
 
 ## Capturas
 

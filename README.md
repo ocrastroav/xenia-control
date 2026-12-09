@@ -42,6 +42,17 @@ estar en **corriente** para el máximo rendimiento (en batería el firmware limi
 
 Tus elecciones (modo de ventilador y perfil) se conservan al reiniciar.
 
+## Opciones del instalador
+
+| Opción | Qué hace |
+|---|---|
+| *(ninguna)* | Instala o actualiza. `nvidia-powerd` queda enmascarado: CPU libre, GPU a 70 W. |
+| `--gpu-boost` | Dynamic Boost de NVIDIA **sin** frenar el CPU: `nvidia-powerd` corre sin permiso de escribir la frecuencia del CPU. La GPU sube hasta ~77 W (**+3.7%**) cuando trabaja sola; con CPU+GPU a la vez no cambia nada. Útil para juegos o modelos de IA que caben completos en la VRAM. Se recuerda entre reinstalaciones. |
+| `--no-gpu-boost` | Vuelve al modo por defecto. |
+| `--keep-nvidia-powerd` | `nvidia-powerd` original (frena el CPU; el daemon lo deshace cada 30 s). No recomendado. |
+| `--force-model` | Instalar en otra placa (bajo tu riesgo). |
+| `--uninstall` | Desinstala y restaura `nvidia-powerd`. |
+
 ## Arquitectura
 
 Un solo daemon en C, `xenia-controld`, sin procesos hijos en su bucle (2 s). Habla con el
@@ -88,9 +99,12 @@ sudo bash install.sh --uninstall
   real es **70 W**. Con `nvidia-powerd` (Dynamic Boost) subió a 80 W y la GPU consumió como máximo ~79 W.
 - **`nvidia-powerd` se enmascara por defecto:** al detectar carga de GPU baja el CPU a su reloj base
   (`scaling_max_freq` 2100/1500 MHz) y no lo devuelve. Medido con CPU+GPU a la vez: con él, CPU a
-  38 W / 1.8 GHz y GPU ~74 W; sin él, CPU a 107 W / 3.3 GHz y GPU ~67 W. Para conservarlo:
-  `sudo bash install.sh --keep-nvidia-powerd`. El daemon igual devuelve el límite del CPU al máximo
+  38 W / 1.8 GHz y GPU ~74 W; sin él, CPU a 107 W / 3.3 GHz y GPU ~67 W. Ver `--gpu-boost` para
+  tener el Dynamic Boost sin ese efecto. El daemon igual devuelve el límite del CPU al máximo
   si cualquier programa lo baja (revisión cada 30 s).
+- **Carga pesada de GPU** (cuBLAS FP16, Tensor Cores): a 70 W queda frenada por potencia en ~2500 MHz
+  (30.0 TFLOPS); con `--gpu-boost` llega a su reloj máximo real de 2610 MHz con ~77 W (31.1 TFLOPS).
+  El cargador aguanta CPU (~107 W) y GPU a la vez sin descargar la batería.
 - `nvidia-smi -pl` está bloqueado en laptops con driver ≥550.
 - Tras actualizar el kernel no hace falta nada: `acpi-call-dkms` se reconstruye solo.
 

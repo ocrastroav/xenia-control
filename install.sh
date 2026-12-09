@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # ============================================================================
 #  XENIA Control - Instalador maestro
-#  Ventiladores + GPU 105W + CPU turbo, cambio auto AC/bateria y GUI.
+#  Ventiladores + perfil de firmware + CPU turbo, cambio auto AC/bateria y GUI.
 #  Un solo daemon (xenia-controld) que usa solo el firmware y el kernel.
 #  Para: XENIA 15G (Tongfang/Clevo, i7-14700HX + RTX 4060) en Ubuntu.
 #  Uso:  sudo bash install.sh                 (instalar / actualizar)
 #        sudo bash install.sh --uninstall
 #        sudo bash install.sh --force-model   (otra placa: bajo tu riesgo)
-#        sudo bash install.sh --keep-nvidia-powerd  (conservar el Dynamic Boost de NVIDIA)
+#        sudo bash install.sh --gpu-boost     (Dynamic Boost de GPU sin frenar el CPU; ~+4% solo GPU)
+#        sudo bash install.sh --no-gpu-boost  (volver al modo por defecto)
+#        sudo bash install.sh --keep-nvidia-powerd  (nvidia-powerd original: frena el CPU)
 # ============================================================================
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -20,12 +22,17 @@ BOARD_EXPECTED="XENIA 15G"
 ACTION=install
 FORCE_MODEL=0
 KEEP_POWERD=0
+GPU_BOOST=""                                  # "" = recordar la eleccion anterior
 POWERD_MARK=/var/lib/xenia/.nvidia-powerd-masked
+BOOST_MARK=/var/lib/xenia/gpu-boost
+BOOST_CONF=/etc/systemd/system/nvidia-powerd.service.d/xenia-gpu-boost.conf
 for a in "$@"; do
   case "$a" in
     --uninstall)   ACTION=uninstall ;;
     --force-model) FORCE_MODEL=1 ;;
     --keep-nvidia-powerd) KEEP_POWERD=1 ;;
+    --gpu-boost)    GPU_BOOST=1 ;;
+    --no-gpu-boost) GPU_BOOST=0 ;;
     *) echo "Opcion desconocida: $a"; exit 1 ;;
   esac
 done
@@ -52,6 +59,8 @@ if [[ "$ACTION" == "uninstall" ]]; then
   remove_legacy
   rm -f "$SYSD"/xenia-controld.service "$BIN"/xenia-controld "$BIN"/xenia-control \
         "$APPS"/xenia-control.desktop "$ICON" /etc/modules-load.d/xenia-control.conf
+  rm -f "$BOOST_CONF" "$BOOST_MARK"
+  rmdir "$(dirname "$BOOST_CONF")" 2>/dev/null || true
   if [[ -e $POWERD_MARK ]]; then
     systemctl unmask nvidia-powerd.service >/dev/null 2>&1 || true
     rm -f "$POWERD_MARK"
@@ -127,18 +136,51 @@ if [[ ! -e /etc/xenia-control.conf ]]; then
 fi
 
 echo "== Dynamic Boost de NVIDIA (nvidia-powerd) =="
-# Medido en este equipo: da a la GPU solo ~3-8 W extra y baja el CPU a su reloj base
-# (scaling_max_freq) en cuanto la GPU trabaja, sin devolverlo nunca.
+# Medido en este equipo: nvidia-powerd baja el CPU a su reloj base (scaling_max_freq) en cuanto
+# la GPU trabaja y no lo devuelve; a cambio la GPU gana ~3.7% solo cuando trabaja sola.
+#   mask  (defecto)     : enmascarado. CPU libre, GPU a 70 W.
+#   boost (--gpu-boost) : corre sin permiso de escribir /sys/devices/system/cpu (no puede frenar
+#                         el CPU) y con su registro silenciado (falla ~7 escrituras/s). GPU hasta
+#                         ~77 W cuando trabaja sola; con CPU+GPU no cambia nada.
+#   keep                : nvidia-powerd original (frena el CPU; el daemon lo deshace cada 30 s).
 mkdir -p /var/lib/xenia
-if [[ $KEEP_POWERD -eq 1 ]]; then
-  if [[ -e $POWERD_MARK ]]; then systemctl unmask nvidia-powerd.service >/dev/null 2>&1 || true; rm -f "$POWERD_MARK"; fi
-  echo "   se conserva (--keep-nvidia-powerd)"
-elif systemctl list-unit-files nvidia-powerd.service >/dev/null 2>&1 && \
-     [[ "$(systemctl is-enabled nvidia-powerd.service 2>/dev/null)" != "masked" ]]; then
-  systemctl mask --now nvidia-powerd.service >/dev/null 2>&1 && touch "$POWERD_MARK"
-  echo "   enmascarado (lo arrancaba una regla de udev; se revierte con --keep-nvidia-powerd o --uninstall)"
+if [[ $KEEP_POWERD -eq 1 ]]; then PMODE=keep
+elif [[ "$GPU_BOOST" == 1 || ( -z "$GPU_BOOST" && -e $BOOST_MARK ) ]]; then PMODE=boost
+else PMODE=mask; fi
+
+if ! systemctl list-unit-files nvidia-powerd.service >/dev/null 2>&1; then
+  echo "   nvidia-powerd no instalado"
 else
-  echo "   ya enmascarado o no instalado"
+  if [[ $PMODE != mask && "$(systemctl is-enabled nvidia-powerd.service 2>/dev/null)" == masked ]]; then
+    systemctl unmask nvidia-powerd.service >/dev/null 2>&1 || true
+  fi
+  case $PMODE in
+    mask)
+      rm -f "$BOOST_CONF" "$BOOST_MARK"; rmdir "$(dirname "$BOOST_CONF")" 2>/dev/null || true
+      systemctl daemon-reload
+      if [[ "$(systemctl is-enabled nvidia-powerd.service 2>/dev/null)" != masked ]]; then
+        systemctl mask --now nvidia-powerd.service >/dev/null 2>&1 && touch "$POWERD_MARK"
+      fi
+      echo "   enmascarado (CPU libre). GPU boost: sudo bash $0 --gpu-boost" ;;
+    boost)
+      mkdir -p "$(dirname "$BOOST_CONF")"
+      cat > "$BOOST_CONF" <<'EOF'
+# XENIA Control --gpu-boost: Dynamic Boost para la GPU sin dejar que nvidia-powerd frene el CPU.
+[Service]
+ReadOnlyPaths=/sys/devices/system/cpu
+# nvidia-powerd registra un error (prioridad info) por cada escritura al CPU que se le niega
+LogLevelMax=notice
+EOF
+      touch "$BOOST_MARK"; rm -f "$POWERD_MARK"
+      systemctl daemon-reload
+      systemctl restart nvidia-powerd.service
+      echo "   GPU boost activado: nvidia-powerd $(systemctl is-active nvidia-powerd), sin acceso al CPU" ;;
+    keep)
+      rm -f "$BOOST_CONF" "$BOOST_MARK" "$POWERD_MARK"; rmdir "$(dirname "$BOOST_CONF")" 2>/dev/null || true
+      systemctl daemon-reload
+      systemctl start nvidia-powerd.service
+      echo "   nvidia-powerd original (--keep-nvidia-powerd): frenara el CPU; el daemon lo deshace" ;;
+  esac
 fi
 
 echo "== 6/7  Servicio systemd (con restricciones) =="
@@ -212,6 +254,7 @@ echo
 echo "  GUI: 'XENIA Control' en el menu, o:  xenia-control"
 echo "  CLI: xenia-controld status"
 PD_STATE=$(systemctl is-enabled nvidia-powerd 2>/dev/null || true)
+[[ -e $BOOST_CONF ]] && PD_STATE="gpu-boost ($(systemctl is-active nvidia-powerd 2>/dev/null))"
 echo "  nvidia-powerd: ${PD_STATE:-no-instalado} | limite CPU P-max: $(( $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq)/1000 )) MHz"
 if [[ $NEW_MEMBER -eq 1 ]]; then
   echo
